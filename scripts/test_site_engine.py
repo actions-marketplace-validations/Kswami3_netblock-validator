@@ -91,6 +91,14 @@ class BrowserTests(unittest.TestCase):
             )
         ])
 
+    def test_wildcard_bases_and_exceptions(self):
+        self.check_parity([
+            ("keep.test\n||KAWASAKI.JP.^", {"strict": True}),
+            ("keep.test\n@@||kawasaki.jp^", {}),
+            ("keep.test\ncity.kawasaki.jp\nsite.office.kawasaki.jp", {"strict": True}),
+            ("keep.test", {"baseline": "keep.test\nkawasaki.jp", "maxFindings": 0}),
+        ])
+
     def test_comparisons_and_diagnostics(self):
         old = "a.test\nb.test\nc.test\nd.test\n@@||ok.test^"
         new = "a.test\nb.test\nz.test\nok.test\n@@||c.test^"
@@ -107,6 +115,33 @@ class BrowserTests(unittest.TestCase):
         ] + [
             ("a.test\nA.test\nco.uk\nb..test", {"maxFindings": limit})
             for limit in (0, 1, 2, 3, 4)
+        ])
+
+    def test_internationalized_name_revisions(self):
+        baseline = "||xn--bcher-kva.test^"
+        candidate = "0.0.0.0 XN--BCHER-KVA.TEST."
+        self.check_parity([
+            (candidate, {"baseline": baseline, "strict": True}),
+            (candidate + "\nxn--bcher-kva.test", {"baseline": baseline, "strict": True}),
+            ("ok.test\nbücher.test\nxn--a.test", {}),
+        ])
+
+    def test_duplicate_changes(self):
+        old = "a.test\nA.test.\nb.test\nb.test\n@@||ok.test^\n@@||OK.test^"
+        moved = "b.test\n@@||ok.test^\na.test\n||a.test^\n@@||ok.test^\n0.0.0.0 b.test"
+        self.check_parity([
+            (text, {"baseline": baseline, "strict": strict, "maxFindings": limit})
+            for baseline, text in (
+                (old, moved),
+                (old, moved + "\na.test"),
+                (old, "a.test\nb.test"),
+                (old, "a.test\nb.test\nok.test\nok.test"),
+                (old, "a.test\na.test\n@@||a.test^\na.test\nb.test"),
+                (old, "a.test\n" * 120 + "b.test"),
+                (old + "\nbad..test", moved),
+            )
+            for strict in (False, True)
+            for limit in (0, 1, 100)
         ])
 
     def test_mixed_lists(self):
@@ -145,6 +180,26 @@ class BrowserTests(unittest.TestCase):
         for (_, _, expected), report in zip(cases, data["reports"], strict=True):
             self.assertIn(expected, report["error"])
 
+
+    def test_common_hosts_file_boilerplate_rows(self):
+        rows = (
+            "127.0.0.1 localhost",
+            "0.0.0.0 ads.example.test",
+            "fe80::1%lo0 localhost",
+            "0.0.0.0 0.0.0.0",
+            "127.0.0.1 local",
+            "0.0.0.0 a.example.test bad_alias.test",
+        )
+        self.check_parity([
+            (f"keep.example.test{newline}{row}{newline}", {})
+            for row in rows
+            for newline in ("\n", "\r\n")
+        ])
+
+
+    def test_conditional_filter_directives(self):
+        text = "!#if demo\n||ads.test^\n!#else\n||stats.test^\n!#endif\n"
+        self.check_parity([(text, {}), (text, {"strict": True})])
 
 if __name__ == "__main__":
     unittest.main()

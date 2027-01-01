@@ -89,6 +89,22 @@ class CommandTests(unittest.TestCase):
         self.assertIn("[removed-limit]", out)
         self.assertIn("Net drop   0%", out)
 
+    def test_duplicate_comparison_does_not_depend_on_displayed_findings(self):
+        with TemporaryDirectory() as folder:
+            baseline = Path(folder) / "before.txt"
+            baseline.write_text("a.test\na.test\nb.test\nb.test\n", encoding="ascii")
+            args = ("-", "--baseline", str(baseline), "--max-findings=0", "--strict")
+            candidate = b"b.test\na.test\na.test\na.test\n"
+            out = self.invoke(*args, "--format=json", data=candidate, expected=1)
+            report = json.loads(out)
+            self.assertEqual(report["findings"], [])
+            self.assertEqual((report["errors"], report["warnings"], report["omitted"]), (0, 4, 4))
+            self.assertEqual(report["comparison"]["duplicates_new"], 1)
+            self.assertEqual(report["comparison"]["duplicates_existing"], 1)
+            self.assertEqual(report["comparison"]["duplicates_resolved"], 1)
+            text = self.invoke(*args, data=candidate, expected=1)
+            self.assertIn("1 new, 1 existing, 1 resolved", text)
+
     def test_invalid_baseline_does_not_get_ignored(self):
         out = self.invoke("examples/clean.txt", "--baseline=-", data=b"# empty\n", expected=1)
         self.assertIn("baseline  error [empty-list]", out)
@@ -132,6 +148,26 @@ class CommandTests(unittest.TestCase):
                 self.invoke(path, expected=2)
         self.assertIn("line 2", self.invoke("-", data=b"ok.test\n\xff", expected=2))
         self.assertIn("64 KiB", self.invoke("-", data=b"#" * 65537, expected=2))
+
+    def test_stdin_line_limit_counts_utf8_bytes_and_crlf(self):
+        comment = b"#" + ("é" * 32766).encode("utf-8") + b"x"
+        at_limit = comment + b"\r\n"
+        over_limit = comment + b"x\r\n"
+        self.assertEqual(len(at_limit), 65536)
+        self.assertEqual(len(over_limit), 65537)
+        with TemporaryDirectory() as folder:
+            other = Path(folder) / "keep.txt"
+            other.write_bytes(b"keep.test\n")
+            for source, args in (
+                ("candidate", ("-", "--baseline", str(other))),
+                ("baseline", (str(other), "--baseline", "-")),
+            ):
+                with self.subTest(source=source, size=len(at_limit)):
+                    out = self.invoke(*args, data=b"keep.test\n" + at_limit)
+                    self.assertTrue(out.startswith("PASS"))
+                with self.subTest(source=source, size=len(over_limit)):
+                    err = self.invoke(*args, expected=2, data=b"keep.test\n" + over_limit)
+                    self.assertIn(f"{source} line 2 exceeds 64 KiB.", err)
 
     def test_input_contents_unchanged(self):
         with TemporaryDirectory() as folder:

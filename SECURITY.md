@@ -4,7 +4,7 @@ If a crafted list could expose private data, trigger unexpected system actions o
 
 ## Report privately
 
-If enabled, use **Security → Report a vulnerability** in this repository. See [GitHub’s private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).
+Use [Report a vulnerability](https://github.com/Kswami3/netblock-validator/security/advisories/new) in this repository. See [GitHub’s private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).
 
 If the option is unavailable, open a public issue asking only for a private reporting channel. Wait for a maintainer to provide one before sharing details.
 

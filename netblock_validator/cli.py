@@ -113,6 +113,11 @@ def _text(report: Report) -> str:
             f"Change     +{diff.added:,} / -{diff.removed:,} blocks, "
             f"+{diff.exceptions_added:,} / -{diff.exceptions_removed:,} exceptions"
         )
+        if report.candidate.duplicates or (report.baseline and report.baseline.duplicates):
+            rows.append(
+                f"Duplicates {diff.duplicates_new:,} new, {diff.duplicates_existing:,} existing, "
+                f"{diff.duplicates_resolved:,} resolved"
+            )
         rows.append(f"Net drop   {diff.drop_percent:g}% (limit {report.max_drop}%)")
         limit = f" (limit {report.max_removed}%)" if report.max_removed is not None else ""
         rows.append(f"Removed    {diff.removed_percent:g}% of baseline{limit}")

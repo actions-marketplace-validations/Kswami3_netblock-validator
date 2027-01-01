@@ -76,6 +76,24 @@ class ActionTests(unittest.TestCase):
         self.run_action(0)
         self.run_action(1, NB_STRICT="true")
 
+    def test_duplicate_changes_in_action_reports(self):
+        (self.workspace / "old.txt").write_text(
+            "a.test\na.test\nb.test\nb.test\n", encoding="ascii"
+        )
+        (self.workspace / "list.txt").write_text(
+            "a.test\nb.test\nA.TEST.\n0.0.0.0 a.test\n", encoding="ascii"
+        )
+        text = self.run_action(0, NB_BASELINE="old.txt")
+        self.assertIn("1 new, 1 existing, 1 resolved", text)
+        log = self.run_action(1, NB_BASELINE="old.txt", NB_STRICT="true", NB_FORMAT="json")
+        report = json.loads("\n".join(log.splitlines()[1:-1]))
+        self.assertFalse(report["passed"])
+        self.assertEqual((report["errors"], report["warnings"]), (0, 4))
+        diff = report["comparison"]
+        self.assertEqual(diff["duplicates_new"], 1)
+        self.assertEqual(diff["duplicates_existing"], 1)
+        self.assertEqual(diff["duplicates_resolved"], 1)
+
     def test_rejects_invalid_inputs(self):
         outside = self.workspace.parent / "outside.txt"
         outside.write_text("outside.example.test\n", encoding="ascii")

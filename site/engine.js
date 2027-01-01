@@ -113,7 +113,8 @@
   function policyIssue(name, allow) {
     const dot = name.indexOf(".");
     if (dot === -1 || (!sets.exceptions.has(name) &&
-        (sets.suffixes.has(name) || sets.wildcards.has(name.slice(dot + 1))))) {
+        (sets.suffixes.has(name) || sets.wildcards.has(name) ||
+         sets.wildcards.has(name.slice(dot + 1))))) {
       return "public-suffix";
     }
     if (allow) return null;
@@ -140,11 +141,12 @@
     return rows;
   }
 
-  function scan(text, source, add) {
+  function scan(text, source, add, trackDuplicates) {
     const rows = physicalLines(text, source);
     const summary = { lines: rows.length, blocks: 0, exceptions: 0, duplicates: 0, conflicts: 0 };
     // Positive = block, negative = exception, zero = already reported conflict.
     const markers = new Map();
+    const repeated = new Map();
     rows.forEach((row, index) => {
       const line = index + 1;
       const { issue, names = [], allow = false } = parseLine(row);
@@ -165,6 +167,11 @@
             `Block and exception disagree. Review line ${Math.abs(previous)} too.`);
         } else if (previous !== 0) {
           summary.duplicates++;
+          if (trackDuplicates) {
+            // Keep extra copies by normalized rule, even when warnings are omitted.
+            const key = allow ? "@@" + name : name;
+            repeated.set(key, (repeated.get(key) ?? 0) + 1);
+          }
           add(source, line, "duplicate", name, "warning",
             `Already present on line ${Math.abs(previous)}. Keep one copy.`);
         }
@@ -177,7 +184,7 @@
     if (!summary.blocks) {
       add(source, null, "empty-list", null, "error", "Expected at least one usable block entry.");
     }
-    return { summary, markers };
+    return { summary, markers, repeated };
   }
 
   function difference(left, right) {
@@ -206,6 +213,10 @@
   function compare(old, current, maxDrop, maxRemoved, add) {
     const plus = difference(current, old);
     const minus = difference(old, current);
+    let existing = 0;
+    for (const [rule, copies] of current.repeated) {
+      existing += Math.min(copies, old.repeated.get(rule) ?? 0);
+    }
     const total = old.summary.blocks;
     const drop = Math.max(0, total - current.summary.blocks);
     // Compare integer counts before rounding percentages for display.
@@ -222,6 +233,9 @@
       added_sample: plus.sample, removed_sample: minus.sample,
       exceptions_added: plus.exceptions, exceptions_removed: minus.exceptions,
       drop_percent: percent(drop, total), removed_percent: percent(minus.blocks, total),
+      duplicates_new: current.summary.duplicates - existing,
+      duplicates_existing: existing,
+      duplicates_resolved: old.summary.duplicates - existing,
     };
   }
 
@@ -249,9 +263,9 @@
       }
     }
 
-    const old = baseline !== null ? scan(baseline, "baseline", add) : null;
+    const old = baseline !== null ? scan(baseline, "baseline", add, true) : null;
     const comparable = old && counts.error === 0;
-    const current = scan(candidate, "candidate", add);
+    const current = scan(candidate, "candidate", add, comparable);
     const comparison = comparable ? compare(old, current, maxDrop, maxRemoved, add) : null;
     const findings = [...buckets.error, ...buckets.warning].slice(0, maxFindings);
     return {

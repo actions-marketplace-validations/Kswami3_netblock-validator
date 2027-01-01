@@ -1,11 +1,12 @@
 """Validate DNS blocklists and compare distinct domain names between revisions."""
 
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from io import StringIO
 from typing import Literal
 
-from .parser import parse_line
+from .parser import Rule, parse_line
 from .policy import Policy
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -43,6 +44,9 @@ class Comparison:
     exceptions_removed: int
     drop_percent: float
     removed_percent: float
+    duplicates_new: int = 0
+    duplicates_existing: int = 0
+    duplicates_resolved: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +97,7 @@ class _List:
     summary: Summary
     # Positive line = block, negative = exception, zero = unresolved conflict.
     names: dict[str, int]
+    duplicates: Counter[Rule]
 
 
 def _lines(data: str | Iterable[str], source: str) -> Iterator[str]:
@@ -118,8 +123,11 @@ def _scan(
     source: Literal["candidate", "baseline"],
     policy: Policy,
     findings: _Findings,
+    *,
+    compare: bool,
 ) -> _List:
     names: dict[str, int] = {}
+    repeated: Counter[Rule] = Counter()
     line_no = duplicates = conflicts = 0
     for line_no, text in enumerate(_lines(data, source), 1):
         rules, problems = parse_line(text)
@@ -156,6 +164,8 @@ def _scan(
                 )
             else:
                 duplicates += 1
+                if compare:
+                    repeated[rule] += 1
                 findings.add(
                     Finding(
                         source,
@@ -175,7 +185,7 @@ def _scan(
             )
         )
     summary = Summary(line_no, blocks, len(names) - blocks - conflicts, duplicates, conflicts)
-    return _List(summary, names)
+    return _List(summary, names, repeated)
 
 
 def _difference(left: _List, right: _List) -> tuple[int, list[str], int]:
@@ -221,6 +231,8 @@ def _compare(
                 f"Removed {removed} of {total} original blocks, above the {max_removed}% removal limit.",
             )
         )
+    # Count extra occurrences, not distinct names or retained findings.
+    existing = sum(min(count, old.duplicates[rule]) for rule, count in new.duplicates.items())
     return Comparison(
         added,
         removed,
@@ -230,6 +242,9 @@ def _compare(
         lost_exceptions,
         round(100 * drop / total, 6),
         round(100 * removed / total, 6),
+        duplicates_new=new.summary.duplicates - existing,
+        duplicates_existing=existing,
+        duplicates_resolved=old.summary.duplicates - existing,
     )
 
 
@@ -263,9 +278,13 @@ def validate(
         protect = [protect]
     policy = Policy(protect)
     findings = _Findings(max_findings)
-    old = _scan(baseline, "baseline", policy, findings) if baseline is not None else None
+    old = (
+        _scan(baseline, "baseline", policy, findings, compare=True)
+        if baseline is not None
+        else None
+    )
     comparable = old is not None and not findings.errors
-    new = _scan(candidate, "candidate", policy, findings)
+    new = _scan(candidate, "candidate", policy, findings, compare=comparable)
     comparison = _compare(old, new, max_drop, max_removed, findings) if comparable else None
     details = findings.details()
     return Report(

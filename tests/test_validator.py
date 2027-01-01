@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from netblock_validator import Report, validate
@@ -17,12 +18,29 @@ def codes(report):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_wildcard_bases_cannot_cover_the_whole_namespace(self):
+        # Use a synthetic suffix tree to check the base, its children and a PSL exception.
+        rules = ({"test"}, {"schools.test"}, {"city.schools.test"})
+        with patch("netblock_validator.policy._suffix_rules", return_value=rules):
+            for name in ("schools.test", "district.schools.test"):
+                self.assertTrue(is_suffix(name))
+                for prefix in ("||", "@@||"):
+                    with self.subTest(name=name, prefix=prefix):
+                        report = validate(f"keep.test\n{prefix}{name.upper()}.^", strict=True)
+                        self.assertFalse(report.passed)
+                        self.assertEqual(codes(report), ["public-suffix"])
+                        self.assertEqual(report.candidate.blocks, 1)
+                        self.assertEqual(report.candidate.exceptions, 0)
+            allowed = "city.schools.test\nsite.district.schools.test\notherschools.test"
+            self.assertTrue(validate(allowed, strict=True).passed)
+
     def test_suffix_rules_and_registrable_neighbours(self):
         # Exact, wildcard, exception, private registry, and the A-label for 公司.cn.
         for suffix, registrable in (
             ("co.uk", "test.co.uk"),
             ("abc.ck", "site.abc.ck"),
             ("abc.ck", "www.ck"),
+            ("kawasaki.jp", "city.kawasaki.jp"),
             ("office.kawasaki.jp", "city.kawasaki.jp"),
             ("s3.amazonaws.com", "bucket.s3.amazonaws.com"),
             ("github.io", "project.github.io"),
@@ -88,7 +106,7 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(validate("first.test\nsecond.test").passed)
 
     def test_bad_protection_cannot_silently_disable_a_check(self):
-        for name in ("", "co.uk", "github.io", "a.ck", "local", "*.<bad>", "127.0.0.1"):
+        for name in ("", "co.uk", "github.io", "a.ck", "kawasaki.jp", "local", "*.<bad>", "127.0.0.1"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validate("ads.test", protect=[name])
 
@@ -193,6 +211,34 @@ class ReportTests(unittest.TestCase):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_internationalized_name_is_stable_across_revision_formats(self):
+        baseline = "||xn--bcher-kva.test^"
+        candidate = "0.0.0.0 XN--BCHER-KVA.TEST."
+        same = validate(candidate, baseline=baseline, strict=True)
+        self.assertTrue(same.passed)
+        self.assertEqual((same.baseline.blocks, same.candidate.blocks), (1, 1))
+        self.assertEqual((same.comparison.added, same.comparison.removed), (0, 0))
+        self.assertEqual(same.comparison.duplicates_new, 0)
+
+        duplicate = validate(
+            candidate + "\nxn--bcher-kva.test", baseline=baseline, strict=True
+        )
+        self.assertFalse(duplicate.passed)
+        self.assertEqual((duplicate.baseline.blocks, duplicate.candidate.blocks), (1, 1))
+        self.assertEqual((duplicate.comparison.added, duplicate.comparison.removed), (0, 0))
+        self.assertEqual(duplicate.candidate.duplicates, 1)
+        self.assertEqual(duplicate.comparison.duplicates_new, 1)
+        self.assertEqual(codes(duplicate), ["duplicate"])
+        self.assertEqual(duplicate.findings[0].domain, "xn--bcher-kva.test")
+
+    def test_invalid_internationalized_names_are_not_normalized_to_blocks(self):
+        report = validate("ok.test\nbücher.test\nxn--a.test")
+        self.assertFalse(report.passed)
+        self.assertEqual(report.candidate.blocks, 1)
+        self.assertEqual(report.errors, 2)
+        self.assertEqual(codes(report), ["invalid-domain", "invalid-domain"])
+        self.assertEqual([finding.line for finding in report.findings], [2, 3])
+
     def test_exact_drop_threshold_is_inclusive(self):
         for kept, limit, passed in ((5, 50, True), (4, 50, False), (10, 0, True), (9, 0, False)):
             with self.subTest(kept=kept, limit=limit):
@@ -243,6 +289,25 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(report.comparison.removed_percent, 50)
         self.assertEqual(report.comparison.exceptions_removed, 1)
 
+    def test_compare_duplicate_occurrences_by_normalized_rule(self):
+        old = "a.test\nA.TEST.\nb.test\n@@||ok.test^\n@@||ok.test^"
+        moved = "@@||ok.test^\nb.test\n||a.test^\n@@||OK.test^\na.test"
+        for candidate, expected in (
+            (old, (0, 2, 0)),
+            (moved, (0, 2, 0)),
+            (moved + "\na.test", (1, 2, 0)),
+            ("a.test\nb.test", (0, 0, 2)),
+            ("a.test\nb.test\nok.test\nok.test", (1, 0, 2)),
+        ):
+            with self.subTest(candidate=candidate):
+                result = validate(candidate, baseline=old)
+                self.assertTrue(result.passed)
+                diff = result.comparison
+                self.assertEqual(
+                    (diff.duplicates_new, diff.duplicates_existing, diff.duplicates_resolved),
+                    expected,
+                )
+
     def test_strict_baseline_warning_fails_without_losing_comparison(self):
         report = validate("a.test", baseline="a.test\nA.test.\nb.test", strict=True)
         self.assertFalse(report.passed)
@@ -269,6 +334,59 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(report.comparison.removed_sample, ["b.test"])
         self.assertEqual(report.comparison.drop_percent, 50)
 
+    def test_pihole_domain_to_hosts_format_switch(self):
+        """Offline regression for Pi-hole plain-domain to hosts-row imports.
+
+        Supported subset exercised: plain ASCII hostnames, hosts rows with
+        ``0.0.0.0`` and ``::`` markers (including multiple aliases and mixed
+        ASCII case), ``#`` comment lines, and CRLF line endings.
+        """
+        baseline = "ads.test\r\nstats.test\r\nmetrics.test\r\n"
+        candidate = "# Synthetic adlist\r\n0.0.0.0 ADS.test stats.test\r\n:: metrics.test\r\n"
+        report = validate(candidate, baseline=baseline, strict=True)
+        self.assertTrue(report.passed)
+        self.assertEqual((report.errors, report.warnings), (0, 0))
+        self.assertEqual(report.findings, [])
+        self.assertEqual((report.baseline.blocks, report.candidate.blocks), (3, 3))
+        self.assertEqual((report.comparison.added, report.comparison.removed), (0, 0))
+        self.assertEqual((report.comparison.drop_percent, report.comparison.removed_percent), (0, 0))
+
+        broken = "ok.test\r\n0.0.0.0 keep.test bad..test\r\n"
+        invalid = validate(broken, baseline="ok.test\r\nkeep.test\r\n")
+        self.assertFalse(invalid.passed)
+        self.assertEqual(codes(invalid), ["invalid-hosts"])
+        self.assertEqual(invalid.findings[0].line, 2)
+        self.assertEqual(invalid.candidate.blocks, 1)
+        self.assertEqual((invalid.comparison.added, invalid.comparison.removed), (0, 1))
+        self.assertEqual(invalid.comparison.removed_sample, ["keep.test"])
+
+    def test_duplicate_review_example_fixtures(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        before = (examples / "duplicates-before.txt").read_text(encoding="utf-8")
+        after = (examples / "duplicates-after.txt").read_text(encoding="utf-8")
+
+        limit_fail = validate(after, baseline=before, max_removed=33)
+        self.assertFalse(limit_fail.passed)
+        self.assertEqual((limit_fail.baseline.blocks, limit_fail.candidate.blocks), (3, 3))
+        diff = limit_fail.comparison
+        self.assertEqual((diff.added, diff.removed, diff.drop_percent), (1, 1, 0))
+        self.assertAlmostEqual(diff.removed_percent, 100 / 3, places=6)
+        self.assertEqual(
+            (diff.duplicates_new, diff.duplicates_existing, diff.duplicates_resolved),
+            (1, 1, 1),
+        )
+        self.assertIn("removed-limit", codes(limit_fail))
+
+        limit_pass = validate(after, baseline=before, max_removed=34)
+        self.assertTrue(limit_pass.passed)
+        self.assertEqual(limit_pass.errors, 0)
+        self.assertEqual(limit_pass.warnings, 4)
+
+        strict_fail = validate(after, baseline=before, max_removed=34, strict=True)
+        self.assertFalse(strict_fail.passed)
+        self.assertEqual(strict_fail.errors, 0)
+        self.assertEqual(set(codes(strict_fail)), {"duplicate"})
+
     def test_samples_are_bounded_and_preserve_input_order(self):
         old = [f"old{i}.test" for i in range(8, 0, -1)]
         new = [f"new{i}.test" for i in range(10, 0, -1)]
@@ -287,6 +405,50 @@ class ComparisonTests(unittest.TestCase):
             with self.subTest(option=option), self.assertRaisesRegex(ValueError, "baseline"):
                 validate("a.test", **option)
 
+
+    def test_common_hosts_file_boilerplate_rows(self):
+        """Capture current diagnostics for hosts rows that mix local machine
+        settings with block entries. Each row is judged separately after a
+        valid ``keep.example.test`` line so an empty-list error cannot mask it.
+        """
+        cases = (
+            ("127.0.0.1 localhost", None, 1),
+            ("0.0.0.0 ads.example.test", None, 2),
+            ("fe80::1%lo0 localhost", "invalid-hosts", 1),
+            ("0.0.0.0 0.0.0.0", "invalid-hosts", 1),
+            ("127.0.0.1 local", "public-suffix", 1),
+            ("0.0.0.0 a.example.test bad_alias.test", "invalid-hosts", 1),
+        )
+        for row, expected_code, expected_blocks in cases:
+            for newline in ("\n", "\r\n"):
+                with self.subTest(row=row, crlf=newline == "\r\n"):
+                    report = validate(f"keep.example.test{newline}{row}{newline}")
+                    self.assertEqual(report.candidate.blocks, expected_blocks)
+                    self.assertEqual(codes(report), [expected_code] if expected_code else [])
+        # The malformed alias rejects the whole row; no valid alias survives.
+        report = validate("keep.example.test\r\n0.0.0.0 a.example.test bad_alias.test\r\n")
+        self.assertEqual(report.candidate.blocks, 1)
+        self.assertEqual(codes(report), ["invalid-hosts"])
+
+
+    def test_conditional_filter_directives_warn_without_evaluating_branches(self):
+        """Both alternative branches are checked as rules; directives only warn."""
+        text = "!#if demo\n||ads.test^\n!#else\n||stats.test^\n!#endif\n"
+        ordinary = validate(text)
+        self.assertTrue(ordinary.passed)
+        self.assertEqual(ordinary.candidate.blocks, 2)
+        self.assertEqual(ordinary.candidate.exceptions, 0)
+        self.assertEqual(
+            [(f.code, f.line) for f in ordinary.findings],
+            [("unsupported-rule", 1), ("unsupported-rule", 3), ("unsupported-rule", 5)],
+        )
+        strict = validate(text, strict=True)
+        self.assertFalse(strict.passed)
+        self.assertEqual(strict.candidate.blocks, 2)
+        self.assertEqual(
+            [(f.code, f.line) for f in strict.findings],
+            [("unsupported-rule", 1), ("unsupported-rule", 3), ("unsupported-rule", 5)],
+        )
 
 if __name__ == "__main__":
     unittest.main()

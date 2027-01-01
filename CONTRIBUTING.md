@@ -1,6 +1,8 @@
 # Contributing to NetBlock Validator
 
-A first contribution can be a small example of an incorrect result, a clearer workflow example or a regression test. [Browse open issues](https://github.com/Kswami3/netblock-validator/issues) or [describe a problem](https://github.com/Kswami3/netblock-validator/issues/new/choose). If you're proposing a new format, CLI option or JSON field, describe the use case and expected behavior before changing the interface.
+Browse [good first issues](https://github.com/Kswami3/netblock-validator/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [describe a problem](https://github.com/Kswami3/netblock-validator/issues/new/choose). Focused regression tests, workflow examples and short guides make good first pull requests. See [the baseline correction task (#17)](https://github.com/Kswami3/netblock-validator/issues/17) for an example with sample inputs and expected results.
+
+Before working on an issue, check existing comments and pull requests to avoid duplicate work and post a brief note. For a new format, CLI option or JSON field, agree on the use case and expected behavior before changing the interface.
 
 ## Run locally
 

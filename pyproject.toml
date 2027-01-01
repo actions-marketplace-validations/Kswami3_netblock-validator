@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "netblock-validator"
-version = "0.1.0"
+version = "0.2.1"
 description = "Check DNS blocklist updates for lost entries and unsafe domain rules, offline."
 readme = "README.md"
 license = "MIT AND MPL-2.0"
@@ -34,6 +34,9 @@ module-root = ""
 source-include = [
     "tests/*.py",
     "examples/*.txt",
+    "examples/duplicates-walkthrough.md",
+    "examples/hosts-pull-request.yml",
+    "examples/report_to_csv.py",
     "CONTRIBUTING.md",
     "SECURITY.md",
     "CHANGELOG.md",

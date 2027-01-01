@@ -10,10 +10,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  distributions:
-    uses: ./.github/workflows/distributions.yml
+  checks:
+    uses: ./.github/workflows/ci.yml
   publish:
-    needs: distributions
+    needs: checks
     if: github.repository == 'Kswami3/netblock-validator' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10

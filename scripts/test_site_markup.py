@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import shlex
 import unittest
 from collections import defaultdict
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 INDEX_HTML = Path(__file__).resolve().parent.parent / "site" / "index.html"
 EXPECTED_SITE_URL = "https://kswami3.github.io/netblock-validator/"
+EXPECTED_INDEX_CONNECT_SRC = ("https://kswami3.github.io/robots.txt",)
+EXPECTED_MISSING_CONNECT_SRC = ("'none'",)
+EXPECTED_SHARED_CSP_DIRECTIVES: dict[str, tuple[str, ...]] = {
+    "default-src": ("'none'",),
+    "script-src": ("'self'",),
+    "font-src": ("'self'",),
+    "style-src": ("'self'",),
+    "img-src": ("'self'",),
+    "base-uri": ("'none'",),
+    "form-action": ("'none'",),
+}
 EXPECTED_SCRIPTS = ("rules.js", "engine.js", "app.js")
 LABELABLE_TAGS = frozenset(
     {"button", "input", "meter", "output", "progress", "select", "textarea"}
@@ -59,13 +72,13 @@ def _is_labelable(tag: str, attr_map: dict[str, str | None]) -> bool:
     return True
 
 
-def _parse_csp_directives(policy: str) -> list[tuple[str, list[str]]]:
-    directives: list[tuple[str, list[str]]] = []
+def _parse_csp_directives(policy: str) -> list[tuple[str, tuple[str, ...]]]:
+    directives: list[tuple[str, tuple[str, ...]]] = []
     for raw_directive in policy.split(";"):
         tokens = raw_directive.strip().split()
         if not tokens:
             continue
-        directives.append((tokens[0].lower(), [token.lower() for token in tokens[1:]]))
+        directives.append((tokens[0].lower(), tuple(tokens[1:])))
     return directives
 
 
@@ -82,8 +95,15 @@ class _MarkupParser(HTMLParser):
         self.csp_metas: list[Reference] = []
         self.canonical_links: list[Reference] = []
         self.og_url_metas: list[Reference] = []
+        self.menu_attrs: dict[str, str | None] = {}
+        self.nav_attrs: dict[str, str | None] = {}
+        self.nav_follows_menu = False
+        self.contribute_links: list[str] = []
         self._open_labels: list[LabelInfo] = []
         self._active_script: ScriptInfo | None = None
+        self._in_menu_button = False
+        self._last_tag_was_menu_close = False
+        self._in_contribute = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         line, _ = self.getpos()
@@ -91,12 +111,25 @@ class _MarkupParser(HTMLParser):
         is_labelable = _is_labelable(tag, attr_map)
 
         if "id" in attr_map:
-            raw_id = attr_map["id"]
-            id_value = "" if raw_id is None else raw_id
+            id_value = "" if attr_map["id"] is None else attr_map["id"]
             info = ElementInfo(tag=tag, line=line, labelable=is_labelable)
             self.id_occurrences.append((id_value, info))
             if id_value:
                 self.elements_by_id[id_value].append(info)
+
+        element_id = attr_map.get("id")
+        if tag == "button":
+            self._in_menu_button = element_id == "menu"
+        if tag == "section":
+            self._in_contribute = element_id == "contribute"
+        elif tag == "a" and self._in_contribute:
+            self.contribute_links.append(attr_map.get("href") or "")
+        if element_id == "menu":
+            self.menu_attrs = attr_map
+        elif element_id == "navlinks":
+            self.nav_attrs = attr_map
+            self.nav_follows_menu = self._last_tag_was_menu_close
+        self._last_tag_was_menu_close = False
 
         if is_labelable and self._open_labels:
             for open_label in self._open_labels:
@@ -131,9 +164,9 @@ class _MarkupParser(HTMLParser):
                 )
 
         if tag == "script":
-            defer_value = attr_map.get("defer")
+            defer_attr = attr_map.get("defer")
             has_defer = "defer" in attr_map and (
-                defer_value is None or defer_value.lower() in ("", "defer")
+                defer_attr is None or defer_attr.lower() in ("", "defer")
             )
             script_info = ScriptInfo(
                 src=attr_map.get("src"),
@@ -183,6 +216,11 @@ class _MarkupParser(HTMLParser):
             self._open_labels.pop()
         if tag == "script":
             self._active_script = None
+        if tag == "section":
+            self._in_contribute = False
+        self._last_tag_was_menu_close = tag == "button" and self._in_menu_button
+        if self._last_tag_was_menu_close:
+            self._in_menu_button = False
 
     def handle_data(self, data: str) -> None:
         if self._active_script is not None:
@@ -201,12 +239,33 @@ class SiteMarkupTests(unittest.TestCase):
         parser.close()
         cls.doc = parser
 
+    def _assert_csp_policy(
+        self,
+        doc: _MarkupParser,
+        expected_connect_src: tuple[str, ...],
+        page_label: str,
+    ) -> None:
+        self.assertEqual(len(doc.csp_metas), 1, f"CSP meta count in {page_label}")
+        self.assertCountEqual(
+            _parse_csp_directives(doc.csp_metas[0].value),
+            [
+                *EXPECTED_SHARED_CSP_DIRECTIVES.items(),
+                ("connect-src", expected_connect_src),
+            ],
+            page_label,
+        )
+
     def test_missing_page(self) -> None:
-        text = INDEX_HTML.with_name("404.html").read_text(encoding="utf-8")
+        missing_html = INDEX_HTML.with_name("404.html")
+        text = missing_html.read_text(encoding="utf-8")
         page = _MarkupParser()
         page.feed(text)
         page.close()
-        self.assertEqual([m.value for m in page.csp_metas], [self.doc.csp_metas[0].value])
+        self._assert_csp_policy(
+            page,
+            EXPECTED_MISSING_CONNECT_SRC,
+            str(missing_html),
+        )
         self.assertIn('name="robots" content="noindex"', text)
         self.assertIn('href="/netblock-validator/"', text)
 
@@ -384,30 +443,27 @@ class SiteMarkupTests(unittest.TestCase):
             "Invalid script loading attributes:\n" + "\n".join(problems),
         )
 
-    def test_csp_connect_src_none(self) -> None:
-        self.assertEqual(
-            len(self.doc.csp_metas),
-            1,
-            "Expected exactly one Content-Security-Policy <meta> tag, "
-            f"found {len(self.doc.csp_metas)}.",
+    def test_csp_policy(self) -> None:
+        self._assert_csp_policy(
+            self.doc,
+            EXPECTED_INDEX_CONNECT_SRC,
+            str(INDEX_HTML),
         )
 
-        csp_meta = self.doc.csp_metas[0]
-        directives = _parse_csp_directives(csp_meta.value)
-        connect_src_directives = [
-            values for name, values in directives if name == "connect-src"
-        ]
-        self.assertEqual(
-            len(connect_src_directives),
-            1,
-            f"Expected exactly one connect-src directive in CSP at line {csp_meta.line}, "
-            f"found {len(connect_src_directives)} in {csp_meta.value!r}.",
-        )
-        self.assertEqual(
-            connect_src_directives[0],
-            ["'none'"],
-            f"Expected connect-src 'none' in CSP at line {csp_meta.line}, "
-            f"got connect-src {' '.join(connect_src_directives[0])!r}.",
+    def test_navigation_menu_markup(self) -> None:
+        menu = self.doc.elements_by_id.get("menu", [])
+        nav = self.doc.elements_by_id.get("navlinks", [])
+        self.assertEqual(len(menu), 1)
+        self.assertEqual(len(nav), 1)
+        self.assertEqual(menu[0].tag, "button")
+        self.assertIn("hidden", self.doc.menu_attrs)
+        self.assertEqual(self.doc.menu_attrs.get("aria-expanded"), "false")
+        self.assertEqual(self.doc.menu_attrs.get("aria-controls"), "navlinks")
+        self.assertEqual(nav[0].tag, "nav")
+        self.assertNotIn("hidden", self.doc.nav_attrs)
+        self.assertTrue(
+            self.doc.nav_follows_menu,
+            "Expected #navlinks to immediately follow #menu",
         )
 
     def test_canonical_and_og_url_consistency(self) -> None:
@@ -438,6 +494,20 @@ class SiteMarkupTests(unittest.TestCase):
             f"Expected canonical and og:url to be {EXPECTED_SITE_URL!r}, "
             f"got {canonical.value!r}.",
         )
+
+    def test_contribute_starter_issues_link(self) -> None:
+        target = ("https", "github.com", "/Kswami3/netblock-validator/issues")
+        for href in self.doc.contribute_links:
+            parts = urlsplit(href)
+            q = parse_qs(parts.query, keep_blank_values=True).get("q", [])
+            if (parts.scheme, parts.netloc, parts.path) == target and len(q) == 1:
+                try:
+                    tokens = shlex.split(q[0])
+                except ValueError:
+                    continue
+                if set(tokens) == {"is:issue", "is:open", "label:good first issue"}:
+                    return
+        self.fail(f"No #contribute starter issues link: {self.doc.contribute_links!r}")
 
 
 if __name__ == "__main__":

@@ -34,11 +34,14 @@ def _suffix_rules() -> tuple[set[str], set[str], set[str]]:
 
 
 def is_suffix(name: str) -> bool:
-    """Check the whole name against PSL rules, including private registrations."""
+    """Check a suffix or the base of a wildcard in either PSL section."""
     if "." not in name:
         return True
     exact, wildcards, exceptions = _suffix_rules()
-    return name not in exceptions and (name in exact or name.partition(".")[2] in wildcards)
+    # A rule on the wildcard base can cover every suffix matched by the wildcard.
+    return name not in exceptions and (
+        name in exact or name in wildcards or name.partition(".")[2] in wildcards
+    )
 
 
 def _parents(name: str):

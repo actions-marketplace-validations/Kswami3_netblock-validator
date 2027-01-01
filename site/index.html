@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self'; img-src 'self'; connect-src https://kswami3.github.io/robots.txt; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NetBlock Validator — DNS blocklist and hosts file checker</title>
   <meta name="description" content="Check DNS blocklists and hosts files for unsafe rules, duplicates and lost domains. Try a free, local browser demo or use Python and GitHub Actions.">
@@ -45,7 +45,8 @@
 <header>
   <div class="wrap nav">
     <a href="#top" class="brand"><img src="mark.svg" width="34" height="36" alt="">NetBlock Validator</a>
-    <a href="https://github.com/Kswami3/netblock-validator/releases/tag/v0.1.0" class="version">v0.1.0</a>
+    <a href="https://github.com/Kswami3/netblock-validator/releases/tag/v0.2.1" class="version">v0.2.1</a>
+    <a class="menu-fallback" href="#navlinks" aria-label="Menu"><svg class="icon menu" aria-hidden="true" width="20" height="20"><use href="#i-menu"/></svg></a>
     <button id="menu" aria-label="Menu" aria-expanded="false" aria-controls="navlinks" hidden><svg class="icon menu" aria-hidden="true" width="20" height="20"><use href="#i-menu"/></svg><svg class="icon close" aria-hidden="true" width="20" height="20"><use href="#i-close"/></svg></button>
     <nav aria-label="Main" id="navlinks">
       <a href="#demo">Live demo</a>
@@ -78,6 +79,7 @@
             <option value="mixed">Mixed rules</option>
             <option value="clean">Clean list</option>
             <option value="swap">Same-size update</option>
+            <option value="duplicates">Duplicate changes</option>
             <option value="custom" disabled>Custom input</option>
           </select><svg class="icon chevron" aria-hidden="true" width="20" height="20"><use href="#i-chevron"/></svg>
         </div>
@@ -142,7 +144,7 @@
 echo ads.example.test | netblock-validator - --strict</code><code id="python" hidden>from netblock_validator import validate
 
 report = validate("ads.example.test", strict=True)
-print(report.passed)</code><code id="action" hidden>- uses: Kswami3/netblock-validator@0603d5a6d0647537f435e564c9225660fa3f85c3 # v0.1.0
+print(report.passed)</code><code id="action" hidden>- uses: Kswami3/netblock-validator@685f985c507ae282f0463c2509ffe395361b2616 # v0.2.1
   with:
     candidate: hosts.txt
     strict: "true"</code></pre>
@@ -166,6 +168,11 @@ print(report.passed)</code><code id="action" hidden>- uses: Kswami3/netblock-val
         <p>Yes. Choose “Same-size update” to see two of ten names replaced. The total stays at ten, but 20% of the old names are gone. In comparison mode the demo checks a 50% net drop limit and starts with a 10% removal limit. The CLI requires <code>--max-removed</code> to enable the second check.</p>
       </details>
       <details>
+        <summary>How are duplicate changes counted? <svg class="icon chevron" aria-hidden="true" width="20" height="20"><use href="#i-chevron"/></svg></summary>
+        <p>Each copy after the first counts as a duplicate. In “Duplicate changes”, the ads rule goes from two copies to three. One duplicate already existed and one is new. The tracker rule goes from two copies to one, resolving one duplicate. Line order doesn’t matter. Blocks and exceptions count separately.</p>
+        <p>Version 0.2.1 includes the same counts in the command line, Python API and GitHub Action.</p>
+      </details>
+      <details>
         <summary>Where does my list go? <svg class="icon chevron" aria-hidden="true" width="20" height="20"><use href="#i-chevron"/></svg></summary>
         <p>The demo checks text in memory on your device. It doesn’t upload lists, save them to browser storage or query DNS. Downloaded JSON reports can include domain names. Keep sensitive reports private.</p>
         <p>This demo uses JavaScript and the browser’s international domain handling. Some encoded names can differ from Python. Use the Python package for release decisions, custom protections and larger files.</p>
@@ -179,12 +186,12 @@ print(report.passed)</code><code id="action" hidden>- uses: Kswami3/netblock-val
   <section class="wrap split lower" id="contribute">
     <div>
       <h2>Contribute</h2>
-      <p>Help other maintainers check their lists. Start with a workflow example or take on a change to the validator.</p>
+      <p>Choose an issue, check for an existing pull request and leave a comment before you start. Use invented .test names in examples.</p>
       <a href="https://github.com/Kswami3/netblock-validator/blob/main/CONTRIBUTING.md">Contributor guide <svg class="icon right" aria-hidden="true" width="20" height="20"><use href="#i-right"/></svg></a>
     </div>
     <div class="issues">
-      <a href="https://github.com/Kswami3/netblock-validator/issues/1"><span>#1</span> Write a hosts file workflow <svg class="icon external" aria-hidden="true" width="20" height="20"><use href="#i-external"/></svg></a>
-      <a href="https://github.com/Kswami3/netblock-validator/issues/2"><span>#2</span> Flag newly introduced duplicates <svg class="icon external" aria-hidden="true" width="20" height="20"><use href="#i-external"/></svg></a>
+      <a href="https://github.com/Kswami3/netblock-validator/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22"><span>Start</span> Browse good first issues <svg class="icon external" aria-hidden="true" width="20" height="20"><use href="#i-external"/></svg></a>
+      <a href="https://github.com/Kswami3/netblock-validator/issues/17"><span>#17</span> Write a baseline correction guide <svg class="icon external" aria-hidden="true" width="20" height="20"><use href="#i-external"/></svg></a>
       <a href="https://github.com/Kswami3/netblock-validator/issues/3"><span>#3</span> Report counts without exposing domains <svg class="icon external" aria-hidden="true" width="20" height="20"><use href="#i-external"/></svg></a>
     </div>
   </section>

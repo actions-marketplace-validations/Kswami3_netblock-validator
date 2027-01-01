@@ -37,7 +37,9 @@ nav a:hover{color:var(--blue)}
 .github{background:var(--ink);color:#fff;padding:10px 18px;gap:9px;line-height:1.4}
 .github .icon{width:19px;height:19px}
 .github:hover{background:#273452;color:white}
-#menu{margin-left:auto;font-size:1.18rem;width:44px}
+#menu,.menu-fallback{margin-left:auto;font-size:1.18rem;width:44px}
+.menu-fallback{display:none;align-items:center;justify-content:center;border-radius:8px;min-height:40px;color:inherit}
+.menu-fallback:hover{color:var(--blue);background:#eaf0ff;text-decoration:none}
 #menu[aria-expanded=false] .close,#menu[aria-expanded=true] .menu,#menu:not([hidden])[aria-expanded=false]+nav{display:none}
 .hero{display:grid;position:relative;align-items:center;padding:36px 0 12px}
 h1,h2,h3{line-height:1.12;letter-spacing:-.047em;font-weight:705}
@@ -219,9 +221,9 @@ footer .brand{font-size:1rem;margin-right:auto}
   .art{animation:settle .6s ease-out}
   .switch input:before,.icon{transition:transform .16s ease}
   .pill{animation:appear .16s ease-out}
-  button,.primary,.github{transition:color .15s,background-color .15s}
+  button,.menu-fallback,.primary,.github{transition:color .15s,background-color .15s}
   @keyframes settle{from{transform:translateY(-10px)}}
-  @keyframes appear{from{transform:translateY(2px);opacity:.7}}
+  @keyframes appear{from{transform:translateY(2px)}}
 }
 @media(forced-colors:active){
   .switch input{appearance:auto}
@@ -230,6 +232,12 @@ footer .brand{font-size:1rem;margin-right:auto}
 }
 @media(scripting:enabled){
   #fallback:not([hidden]){display:flow-root;min-height:675px}
+}
+@media(scripting:enabled) and (width < 760px){
+  @supports selector(:has(+ *)){
+    .menu-fallback:has(+ #menu[hidden]){display:flex}
+    #menu[hidden][aria-expanded=false]+nav:not(:target){display:none}
+  }
 }
 @media(scripting:enabled) and (min-width:760px){
   #fallback:not([hidden]){min-height:370px}
